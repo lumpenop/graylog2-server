@@ -18,6 +18,9 @@ package org.graylog2.rest.documentation.generator;
 
 import com.codahale.metrics.annotation.Timed;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.annotation.JsonTypeName;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -25,7 +28,10 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.jayway.jsonpath.ReadContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.DiscriminatorMapping;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.Nullable;
 import jakarta.validation.Valid;
 import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.GET;
@@ -42,6 +48,7 @@ import org.graylog2.rest.PaginationParameters;
 import org.graylog2.rest.resources.HelloWorldResource;
 import org.graylog2.shared.ServerVersion;
 import org.graylog2.shared.rest.documentation.generator.Generator;
+import org.graylog2.shared.rest.documentation.generator.NoSubtypeUnion;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -49,6 +56,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -69,9 +79,63 @@ public class GeneratorTest {
     public record OptionalProperties(@JsonProperty("required_value") String requiredValue,
                                      @JsonProperty("optional_map") Optional<Map<String, String>> optionalMap,
                                      @JsonProperty("optional_list") Optional<List<String>> optionalList,
-                                     @JsonProperty("optional_entity") Optional<SampleEntity> optionalEntity) {}
+                                     @JsonProperty("optional_entity") Optional<SampleEntity> optionalEntity,
+                                     @JsonProperty("nullable_value") @Nullable String nullableValue,
+                                     @JsonProperty("javax_nullable_value")
+                                     @javax.annotation.Nullable String javaxNullableValue,
+                                     @JsonProperty("required_nullable_value") @Nullable @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String requiredNullableValue,
+                                     @JsonProperty("not_required_value") @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED) boolean notRequiredValue,
+                                     @JsonProperty("optional_int") OptionalInt optionalInt,
+                                     @JsonProperty("optional_long") OptionalLong optionalLong,
+                                     @JsonProperty("optional_double") OptionalDouble optionalDouble) {}
 
     public record NestedOptionalProperties(@JsonProperty("nested") OptionalProperties nested) {}
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type")
+    @JsonSubTypes({@JsonSubTypes.Type(Circle.class), @JsonSubTypes.Type(Square.class)})
+    @Schema(discriminatorProperty = "type", oneOf = {Circle.class, Square.class},
+            discriminatorMapping = @DiscriminatorMapping(value = "circle", schema = Circle.class))
+    public sealed interface Shape permits Circle, Square {}
+
+    @JsonTypeName("circle")
+    public record Circle(@JsonProperty("type") String type, @JsonProperty("radius") int radius) implements Shape {}
+
+    @JsonTypeName("square")
+    public record Square(@JsonProperty("type") String type, @JsonProperty("side") int side) implements Shape {}
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes({
+            @JsonSubTypes.Type(value = SolidFill.class, name = "solid"),
+            @JsonSubTypes.Type(value = PatternFill.class, name = "pattern"),
+    })
+    public interface Fill {}
+
+    public record SolidFill(@JsonProperty("color") String color) implements Fill {}
+
+    public record PatternFill(@JsonProperty("pattern") String pattern) implements Fill {}
+
+    @NoSubtypeUnion
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(@JsonSubTypes.Type(value = SolidStroke.class, name = "solid"))
+    public interface Stroke {
+        @JsonProperty("width")
+        int width();
+    }
+
+    public record SolidStroke(@JsonProperty("width") int width) implements Stroke {}
+
+    public record Drawing(@JsonProperty("main") Shape main, @JsonProperty("shapes") List<Shape> shapes,
+                          @JsonProperty("fill") Fill fill, @JsonProperty("stroke") Stroke stroke) {}
+
+    @Tag(name = "Drawings", description = "Returns polymorphic objects")
+    @Path("/drawings")
+    public class DrawingResource {
+        @GET
+        @Operation(summary = "A drawing")
+        public Drawing drawing() {
+            return null;
+        }
+    }
 
     @Tag(name = "Nested", description = "Returns nested objects")
     @Path("/nested")
@@ -170,7 +234,9 @@ public class GeneratorTest {
         final Map<String, Map<String, Object>> properties = result.read("$.models.GeneratorTest__OptionalProperties.properties");
 
         assertThat(properties.get("required_value")).doesNotContainKey("required");
-        assertThat(properties).extractingByKeys("optional_map", "optional_list", "optional_entity")
+        assertThat(properties.get("required_nullable_value")).doesNotContainKey("required");
+        assertThat(properties).extractingByKeys("optional_map", "optional_list", "optional_entity", "nullable_value",
+                        "javax_nullable_value", "not_required_value", "optional_int", "optional_long", "optional_double")
                 .allSatisfy(property -> assertThat(property).containsEntry("required", false));
     }
 
@@ -209,6 +275,50 @@ public class GeneratorTest {
                         tuple("sort", "query", null),
                         tuple("order", "query", "asc")
                 );
+    }
+
+    @Test
+    public void describesSubtypesOfPolymorphicTypesThatOptIn() throws Exception {
+        final var result = jsonPath(createGenerator(DrawingResource.class).generateForRoute("/drawings", "http://localhost:12900/"));
+
+        assertThat(result.read("$.models.GeneratorTest__Drawing.properties.main[\"$ref\"]", String.class)).isEqualTo("GeneratorTest__Shape");
+        assertThat(result.read("$.models.GeneratorTest__Shape.one_of[*][\"$ref\"]", List.class))
+                .containsExactly("GeneratorTest__Circle", "GeneratorTest__Square");
+        assertThat(result.read("$.models.GeneratorTest__Shape.discriminator.property_name", String.class)).isEqualTo("type");
+        assertThat(result.read("$.models.GeneratorTest__Shape.discriminator.mapping", Map.class))
+                .containsEntry("circle", "GeneratorTest__Circle")
+                .containsEntry("square", "GeneratorTest__Square");
+        assertThat(result.read("$.models.GeneratorTest__Circle.properties.radius.type", String.class)).isEqualTo("integer");
+        assertThat(result.read("$.models.GeneratorTest__Square.properties.side.type", String.class)).isEqualTo("integer");
+    }
+
+    @Test
+    public void describesSubtypesListedInJsonSubTypes() throws Exception {
+        final var result = jsonPath(createGenerator(DrawingResource.class).generateForRoute("/drawings", "http://localhost:12900/"));
+
+        assertThat(result.read("$.models.GeneratorTest__Fill.one_of[*][\"$ref\"]", List.class))
+                .containsExactly("GeneratorTest__SolidFill", "GeneratorTest__PatternFill");
+        assertThat(result.read("$.models.GeneratorTest__Fill.discriminator.property_name", String.class)).isEqualTo("kind");
+        assertThat(result.read("$.models.GeneratorTest__Fill.discriminator.mapping", Map.class))
+                .containsEntry("solid", "GeneratorTest__SolidFill")
+                .containsEntry("pattern", "GeneratorTest__PatternFill");
+    }
+
+    @Test
+    public void leavesTypesThatOptOutOfSubtypeUnionsUnchanged() throws Exception {
+        final var result = jsonPath(createGenerator(DrawingResource.class).generateForRoute("/drawings", "http://localhost:12900/"));
+        final Map<String, Object> stroke = result.read("$.models.GeneratorTest__Stroke");
+
+        assertThat(stroke).doesNotContainKeys("one_of", "discriminator");
+        assertThat(result.read("$.models.GeneratorTest__Stroke.properties.width.type", String.class)).isEqualTo("integer");
+    }
+
+    @Test
+    public void leavesTypesWithoutSubtypesUnchanged() throws Exception {
+        final var result = jsonPath(createGenerator(SampleResource.class).generateForRoute("/sample", "http://localhost:12900/"));
+        final Map<String, Object> entity = result.read("$.models.GeneratorTest__SampleEntity");
+
+        assertThat(entity).doesNotContainKeys("one_of", "discriminator");
     }
 
     private Generator createGenerator(Class<?> resource) {

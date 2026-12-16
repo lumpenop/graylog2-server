@@ -24,6 +24,7 @@ import PaginationURL from 'util/PaginationURL';
 import CurrentUser from 'logic/users/CurrentUser';
 import type { Attributes } from 'stores/PaginationTypes';
 import type { Stream, MatchData } from 'logic/streams/types';
+import type { StubResponse } from 'util/UtilityTypes';
 
 type StreamSummaryResponse = {
   total: number;
@@ -60,12 +61,7 @@ type SearchStreamsAdditional = {
   filters: Array<string> | undefined;
 };
 
-export type CloneStreamRequest = {
-  title: string;
-  description: string;
-  index_set_id?: string;
-  remove_matches_from_default_stream?: boolean;
-};
+export type CloneStreamRequest = Parameters<typeof Streams.cloneStream>[1];
 
 type TestMatchMessage = {
   message: { [field: string]: unknown };
@@ -110,8 +106,8 @@ export const searchStreamsPaginated = (
   });
 };
 
-export const updateStream = (streamId: string, data: Partial<Stream>): Promise<Stream> =>
-  fetch('PUT', qualifyUrl(ApiRoutes.StreamsApiController.update(streamId).url), data).catch((errorThrown): never => {
+export const updateStream = (streamId: string, data: Partial<Stream>): Promise<StubResponse<typeof Streams.update>> =>
+  Streams.update(streamId, data).catch((errorThrown): never => {
     UserNotification.error(`Updating Stream failed with status: ${errorThrown}`, 'Could not update Stream');
 
     throw errorThrown;
@@ -135,7 +131,7 @@ export const resumeStream = (streamId: string): Promise<unknown> =>
   });
 
 export const cloneStream = (streamId: string, data: CloneStreamRequest): Promise<unknown> =>
-  fetch('POST', qualifyUrl(ApiRoutes.StreamsApiController.cloneStream(streamId).url), data)
+  Streams.cloneStream(streamId, data)
     .catch((errorThrown): never => {
       UserNotification.error(`Cloning Stream failed with status: ${errorThrown}`, 'Could not clone Stream');
 
@@ -144,13 +140,11 @@ export const cloneStream = (streamId: string, data: CloneStreamRequest): Promise
     .then(() => CurrentUser.reload());
 
 export const testMatch = (streamId: string, message: TestMatchMessage): Promise<MatchData> =>
-  fetch('POST', qualifyUrl(ApiRoutes.StreamsApiController.testMatch(streamId).url), message).catch(
-    (error: Error): never => {
-      UserNotification.error(
-        `Testing stream rules of stream failed with status: ${error.message}`,
-        'Could not test stream rules of stream',
-      );
+  Streams.testMatch(streamId, message).catch((error: Error): never => {
+    UserNotification.error(
+      `Testing stream rules of stream failed with status: ${error.message}`,
+      'Could not test stream rules of stream',
+    );
 
-      throw error;
-    },
-  );
+    throw error;
+  });
