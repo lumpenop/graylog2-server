@@ -67,10 +67,10 @@ const Toolbar = styled.div(
 
       &.disabled,
       &[disabled] {
-        color: ${theme.colors.variant.light.default};
+        color: ${theme.colors.text.disabled};
 
         &:hover {
-          color: ${theme.colors.variant.light.default};
+          color: ${theme.colors.text.disabled};
         }
       }
     }
@@ -267,7 +267,7 @@ class SourceCodeEditor extends React.Component<Props, State> {
                     bsSize="sm"
                     title="Paste (Ctrl+V / &#8984;V)"
                     disabled={this.isPasteDisabled()}>
-                    <Icon size="md" name="content_copy" />
+                    <Icon size="md" name="content_paste" />
                   </Button>
                 </OverlayTrigger>
               </ButtonGroup>
@@ -303,7 +303,9 @@ class SourceCodeEditor extends React.Component<Props, State> {
               }}
               annotations={annotations}
               // Convert Windows line breaks to Unix. See issue #7889
-              setOptions={{ newLineMode: 'unix' }}
+              // With keyboard accessibility, Tab reaches the editor without typing in it: Enter starts editing,
+              // and Escape stops it, so keyboard users can leave the editor with Tab.
+              setOptions={{ newLineMode: 'unix', enableKeyboardAccessibility: true }}
               focus={focus}
               fontSize={fontSize}
               // The pipeline mode is set in `componentDidMount`, once the rule functions are loaded.
